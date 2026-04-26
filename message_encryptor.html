@@ -1,0 +1,110 @@
+
+<h2 class="sr-only">Outil de chiffrement de messages avec clé secrète partagée</h2>
+
+<div style="padding: 1.5rem 0; max-width: 600px; margin: 0 auto;">
+
+  <div style="display: flex; gap: 8px; margin-bottom: 1.5rem; background: var(--color-background-secondary); border-radius: var(--border-radius-lg); padding: 4px;">
+    <button id="btn-encrypt" onclick="setMode('encrypt')" style="flex:1; background: var(--color-background-primary); border: 0.5px solid var(--color-border-secondary); border-radius: var(--border-radius-md); padding: 8px; font-size: 14px; font-weight: 500; cursor: pointer;">Chiffrer</button>
+    <button id="btn-decrypt" onclick="setMode('decrypt')" style="flex:1; background: transparent; border: none; border-radius: var(--border-radius-md); padding: 8px; font-size: 14px; color: var(--color-text-secondary); cursor: pointer;">Déchiffrer</button>
+  </div>
+
+  <div style="margin-bottom: 1rem;">
+    <label style="font-size: 13px; color: var(--color-text-secondary); display: block; margin-bottom: 6px;">Clé secrète</label>
+    <input type="text" id="key-input" placeholder="Ex: monMotDePasse123" style="width: 100%; box-sizing: border-box; font-family: var(--font-mono); font-size: 14px;" />
+  </div>
+
+  <div style="margin-bottom: 1rem;">
+    <label id="msg-label" style="font-size: 13px; color: var(--color-text-secondary); display: block; margin-bottom: 6px;">Message à chiffrer</label>
+    <textarea id="msg-input" placeholder="Ton message ici..." style="width: 100%; box-sizing: border-box; min-height: 100px; font-size: 14px; resize: vertical; font-family: var(--font-sans);"></textarea>
+  </div>
+
+  <button onclick="process()" style="width: 100%; padding: 10px; font-size: 14px; font-weight: 500; cursor: pointer; margin-bottom: 1rem;">Chiffrer le message</button>
+
+  <div id="output-block" style="display: none;">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+      <label style="font-size: 13px; color: var(--color-text-secondary);" id="output-label">Message chiffré</label>
+      <button onclick="copyOutput()" style="font-size: 12px; padding: 4px 10px; border-radius: var(--border-radius-md); cursor: pointer;" id="copy-btn">Copier</button>
+    </div>
+    <textarea id="output" readonly style="width: 100%; box-sizing: border-box; min-height: 90px; font-family: var(--font-mono); font-size: 12px; color: var(--color-text-secondary); background: var(--color-background-secondary); resize: vertical;"></textarea>
+  </div>
+
+  <div id="error-block" style="display: none; color: var(--color-text-danger); font-size: 13px; margin-top: 8px;"></div>
+
+</div>
+
+<script>
+let mode = 'encrypt';
+
+function setMode(m) {
+  mode = m;
+  document.getElementById('btn-encrypt').style.background = m === 'encrypt' ? 'var(--color-background-primary)' : 'transparent';
+  document.getElementById('btn-encrypt').style.border = m === 'encrypt' ? '0.5px solid var(--color-border-secondary)' : 'none';
+  document.getElementById('btn-encrypt').style.color = m === 'encrypt' ? 'var(--color-text-primary)' : 'var(--color-text-secondary)';
+  document.getElementById('btn-decrypt').style.background = m === 'decrypt' ? 'var(--color-background-primary)' : 'transparent';
+  document.getElementById('btn-decrypt').style.border = m === 'decrypt' ? '0.5px solid var(--color-border-secondary)' : 'none';
+  document.getElementById('btn-decrypt').style.color = m === 'decrypt' ? 'var(--color-text-primary)' : 'var(--color-text-secondary)';
+  document.getElementById('msg-label').textContent = m === 'encrypt' ? 'Message à chiffrer' : 'Message chiffré';
+  document.getElementById('msg-input').placeholder = m === 'encrypt' ? 'Ton message ici...' : 'Colle le message chiffré ici...';
+  document.querySelector('button[onclick="process()"]').textContent = m === 'encrypt' ? 'Chiffrer le message' : 'Déchiffrer le message';
+  document.getElementById('output-block').style.display = 'none';
+  document.getElementById('error-block').style.display = 'none';
+  document.getElementById('msg-input').value = '';
+}
+
+async function deriveKey(password) {
+  const enc = new TextEncoder();
+  const keyMaterial = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: enc.encode('salt-niche-msg'), iterations: 100000, hash: 'SHA-256' },
+    keyMaterial,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+async function process() {
+  const key = document.getElementById('key-input').value.trim();
+  const msg = document.getElementById('msg-input').value.trim();
+  const err = document.getElementById('error-block');
+  err.style.display = 'none';
+
+  if (!key) { err.textContent = 'Entre une clé secrète.'; err.style.display = 'block'; return; }
+  if (!msg) { err.textContent = 'Entre un message.'; err.style.display = 'block'; return; }
+
+  try {
+    const cryptoKey = await deriveKey(key);
+    const enc = new TextEncoder();
+
+    if (mode === 'encrypt') {
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, cryptoKey, enc.encode(msg));
+      const combined = new Uint8Array(iv.byteLength + ciphertext.byteLength);
+      combined.set(iv, 0);
+      combined.set(new Uint8Array(ciphertext), iv.byteLength);
+      const b64 = btoa(String.fromCharCode(...combined));
+      document.getElementById('output').value = b64;
+      document.getElementById('output-label').textContent = 'Message chiffré — à envoyer tel quel';
+    } else {
+      const raw = Uint8Array.from(atob(msg), c => c.charCodeAt(0));
+      const iv = raw.slice(0, 12);
+      const data = raw.slice(12);
+      const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, cryptoKey, data);
+      document.getElementById('output').value = new TextDecoder().decode(plain);
+      document.getElementById('output-label').textContent = 'Message déchiffré';
+    }
+    document.getElementById('output-block').style.display = 'block';
+    document.getElementById('copy-btn').textContent = 'Copier';
+  } catch(e) {
+    err.textContent = mode === 'decrypt' ? 'Échec du déchiffrement — mauvaise clé ou message corrompu.' : 'Erreur : ' + e.message;
+    err.style.display = 'block';
+    document.getElementById('output-block').style.display = 'none';
+  }
+}
+
+function copyOutput() {
+  navigator.clipboard.writeText(document.getElementById('output').value);
+  document.getElementById('copy-btn').textContent = 'Copié !';
+  setTimeout(() => document.getElementById('copy-btn').textContent = 'Copier', 1500);
+}
+</script>
